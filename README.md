@@ -98,9 +98,12 @@ This property is can be set in XAML using the `Content` field. When using XAML u
 Gets a value indicating whether control is parsing markdown text to views.
 
 ##### `RenderSynchronously`
-When 'True' the UI is rendered synchronously when MarkdownText is changed. When 'False' the markdown is read async and the UI Rendering is forced on the UI-Thread.
+When 'True' all views are created at once when MarkdownText is changed, this blocks the UI until everything is rendered. When 'False' the views are added progressively in small batches on the UI-Thread, so the UI stays responsive while rendering.
 
 (default value: false)
+
+##### `AsyncRenderBatchMilliseconds`
+Time in milliseconds to add views before the UI gets a chance to update. A higher value shows all content sooner, a lower value keeps the UI more responsive. Has no effect when `RenderSynchronously` is 'True'.
 
 ##### `MaskParseExceptions`
 Mask all exceptions comming from Markdown parsing and UI Rendering. Preferably use the MarkdownParseExceptionThrown event to catch exceptions, this is more save when UI is rendered async.

@@ -16,6 +16,8 @@
 		<OutputType>Exe</OutputType>
 		<RootNamespace>Plugin.Maui.MarkdownView.Sample</RootNamespace>
 		<UseMaui>true</UseMaui>
+		<!-- Keep equal to the .NET 9 version in the plugin project, a different version breaks the Windows build -->
+		<MauiVersion>9.0.14</MauiVersion>
 		<SingleProject>true</SingleProject>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
