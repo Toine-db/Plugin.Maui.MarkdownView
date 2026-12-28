@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using MarkdownParser;
 using Microsoft.Extensions.Logging;
 using Plugin.Maui.MarkdownView.Common;
@@ -9,6 +10,8 @@ namespace Plugin.Maui.MarkdownView;
 public class MarkdownView : ContentView
 {
 	private readonly ILogger<MarkdownView>? _logger;
+
+	// Shared by all instances, because a ViewSupplier keeps state while rendering and can be used by multiple MarkdownViews
 	private static readonly SemaphoreSlim LoadingSemaphore = new(1, 1);
 	private CancellationTokenSource? _loadingCts;
 
@@ -75,6 +78,15 @@ public class MarkdownView : ContentView
 	{
 		get => (bool)GetValue(RenderSynchronouslyProperty);
 		set => SetValue(RenderSynchronouslyProperty, value);
+	}
+
+	public static readonly BindableProperty AsyncRenderBatchMillisecondsProperty =
+		BindableProperty.Create(nameof(AsyncRenderBatchMilliseconds), typeof(int), typeof(MarkdownView), 8);
+
+	public int AsyncRenderBatchMilliseconds
+	{
+		get => (int)GetValue(AsyncRenderBatchMillisecondsProperty);
+		set => SetValue(AsyncRenderBatchMillisecondsProperty, value);
 	}
 
 	public static readonly BindableProperty MaskParseExceptionsProperty =
@@ -185,6 +197,8 @@ public class MarkdownView : ContentView
 
 	protected void RenderViewsFromMarkdown(string markdownText)
 	{
+		_loadingCts?.Cancel();
+
 		if (string.IsNullOrWhiteSpace(MarkdownText))
 		{
 			_container.Clear();
@@ -245,6 +259,13 @@ public class MarkdownView : ContentView
 
 	protected async void RequestToRenderViewsFromMarkdownAsync()
 	{
+		// Keep all loading state on the UI thread
+		if (Dispatcher.IsDispatchRequired)
+		{
+			Dispatcher.Dispatch(RequestToRenderViewsFromMarkdownAsync);
+			return;
+		}
+
 		// Trigger new async start for view creation cycle by allowing one cycle at a time
 		// and with maximum 1 trigger/waiting request in queue
 
@@ -269,7 +290,7 @@ public class MarkdownView : ContentView
 
 		try
 		{
-			await RenderViewsFromMarkdownAsync(MarkdownText, loadingCts.Token).ConfigureAwait(false);
+			await RenderViewsFromMarkdownAsync(MarkdownText, loadingCts.Token);
 		}
 		catch (OperationCanceledException)
 		{
@@ -278,6 +299,7 @@ public class MarkdownView : ContentView
 		catch (Exception exception)
 		{
 			_logger?.Log(LogLevel.Error, "RenderViewsFromMarkdownAsync exception: {exception}", exception);
+			IsLoadingMarkdown = false;
 			MarkdownParseExceptionThrown?.Invoke(this, new MarkdownParseExceptionEventArgs(exception));
 
 			if (!MaskParseExceptions)
@@ -307,23 +329,48 @@ public class MarkdownView : ContentView
 
 		IsLoadingMarkdown = true;
 
-		await Task.Run(async () =>
-		{
-			var uiComponentSupplier = ViewSupplier != null
-				? ViewSupplier
-				: CreateDefaultViewSupplier();
-
-			var markdownParser = new MarkdownParser<View>(uiComponentSupplier);
-
-			await Dispatcher.DispatchAsync(() =>
-			{
-				ParseMarkdownAndAddToContainer(markdownParser, markdownText, loadingToken);
-			});
-		}, loadingToken);
+		await Dispatcher.DispatchAsync(() => AddViewsInBatchesAsync(markdownText, loadingToken));
 
 		IsLoadingMarkdown = false;
-        HasRenderedViews = true;
-    }
+		HasRenderedViews = true;
+	}
+
+	private async Task AddViewsInBatchesAsync(string markdownText, CancellationToken loadingToken)
+	{
+		loadingToken.ThrowIfCancellationRequested();
+
+		var batchTimer = Stopwatch.StartNew();
+		var viewCount = 0;
+
+		using var reader = new StringReader(markdownText);
+		using var parseStream = new MarkdownParseStream<View>(ViewSupplier ?? CreateDefaultViewSupplier(), reader);
+
+		// Read before clearing, so the old content stays visible until there is something to replace it
+		var view = parseStream.Read();
+
+		_container.Clear();
+		HasRenderedViews = false;
+
+		while (view != null)
+		{
+			_container.Add(view);
+			viewCount++;
+
+			if (batchTimer.ElapsedMilliseconds >= AsyncRenderBatchMilliseconds)
+			{
+				// Task.Yield could continue before the UI had a chance to draw and handle input
+				await Task.Delay(1);
+
+				loadingToken.ThrowIfCancellationRequested();
+				batchTimer.Restart();
+			}
+
+			view = parseStream.Read();
+		}
+
+		_logger?.Log(LogLevel.Trace, "Markdown used > {markdownText}", markdownText);
+		_logger?.Log(LogLevel.Information, "{viewCount} top-level views created", viewCount);
+	}
 
     private IMauiViewSupplier CreateDefaultViewSupplier()
     {

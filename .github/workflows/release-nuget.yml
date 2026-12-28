@@ -10,12 +10,19 @@ jobs:
   
     runs-on: windows-latest
 
+    permissions:
+      contents: read
+      id-token: write # Required for NuGet Trusted Publishing
+
     steps:
       - uses: actions/checkout@v4
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
+      # Newer SDKs on the runner can't build the .NET 9 mobile targets
+      - name: Use .NET 10 SDK
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
       - name: Install .NET MAUI
         run: dotnet workload install maui
       - name: Verify commit exists in origin/main
@@ -29,7 +36,10 @@ jobs:
           "version-without-v=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Pack
         run: dotnet pack src\Plugin.Maui.MarkdownView.sln -c Release -p:PackageVersion=${{ steps.get_version.outputs.version-without-v }}
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: Toine-db
       - name: Push
-        run: dotnet nuget push src\Plugin.Maui.MarkdownView\bin\Release\Plugin.Maui.MarkdownView.${{ steps.get_version.outputs.version-without-v }}.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_API_KEY }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.NUGET_API_KEY }}
+        run: dotnet nuget push src\Plugin.Maui.MarkdownView\bin\Release\Plugin.Maui.MarkdownView.${{ steps.get_version.outputs.version-without-v }}.nupkg -s https://api.nuget.org/v3/index.json -k ${{ steps.login.outputs.NUGET_API_KEY }}
